@@ -252,7 +252,7 @@ class MainWindow(QMainWindow):
     """Main window with the project tabs."""
 
     def __init__(self, controller: ConnectionController):
-        """Add the connection tab and placeholders for the other modules."""
+        """Add the connection, schema, and query tabs"""
         super().__init__()
         self.controller = controller
         self._ready_to_close = False
@@ -265,15 +265,21 @@ class MainWindow(QMainWindow):
 
         self.schema_tab = SchemaTab(controller)
         self.tab_widget.addTab(self.schema_tab, "Schema")
+        from .queries.plan_ui import QueryPlanTab
         from .queries.ui import SqlEditorTab
 
         self.sql_tab = SqlEditorTab(controller)
         self.sql_tab.schema_changed.connect(self._sql_schema_changed)
+        self.sql_tab.plan_requested.connect(self._show_query_plan)
         self.tab_widget.addTab(self.sql_tab, "SQL Editor")
-        index = self.tab_widget.addTab(QWidget(), "Query Plan")
-        self.tab_widget.setTabEnabled(index, False)
+        self.query_plan_tab = QueryPlanTab(controller)
+        self.tab_widget.addTab(self.query_plan_tab, "Query Plan")
         self.setCentralWidget(self.tab_widget)
         controller.shutdown_complete.connect(self._finish_close)
+
+    def _show_query_plan(self, sql: str):
+        if self.query_plan_tab.analyze(sql):
+            self.tab_widget.setCurrentWidget(self.query_plan_tab)
 
     def _sql_schema_changed(self):
         # Both sections refresh through the shared queue after the SQL operation finishes
