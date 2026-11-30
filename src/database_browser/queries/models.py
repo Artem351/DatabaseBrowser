@@ -1,6 +1,6 @@
 """Plain query data passed from the worker to Qt"""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 
 @dataclass(frozen=True)
@@ -32,3 +32,11 @@ class QueryResult:
 class TransactionResult:
     in_transaction: bool
     schema_changed: bool = False
+
+
+@dataclass
+class PlanNode:
+    operation: str
+    details: str = ''
+    is_suboptimal: bool = False
+    children: list['PlanNode'] = field(default_factory=list)

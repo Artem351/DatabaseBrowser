@@ -17,6 +17,7 @@ from .services import DEFAULT_CHUNK_SIZE, QueryManager
 
 class SqlEditorTab(QWidget):
     schema_changed = pyqtSignal()
+    plan_requested = pyqtSignal(str)
 
     def __init__(self, controller, parent=None):
         super().__init__(parent)
@@ -38,6 +39,8 @@ class SqlEditorTab(QWidget):
         self.editor.textChanged.connect(self._update_buttons)
         self.btn_run = QPushButton('Run SQL')
         self.btn_run.clicked.connect(self.run_query)
+        self.btn_explain = QPushButton('Explain Plan')
+        self.btn_explain.clicked.connect(lambda: self.plan_requested.emit(self.editor.toPlainText()))
         self.btn_next = QPushButton('Load next batch')
         self.btn_next.clicked.connect(self.load_next_chunk)
         self.btn_stop = QPushButton('Stop loading')
@@ -51,7 +54,7 @@ class SqlEditorTab(QWidget):
         self.batch_size.setValue(DEFAULT_CHUNK_SIZE)
         self.batch_size.setToolTip('Batch size applies to the next SQL statement')
         buttons = QHBoxLayout()
-        for button in (self.btn_run, self.btn_next, self.btn_stop):
+        for button in (self.btn_run, self.btn_explain, self.btn_next, self.btn_stop):
             buttons.addWidget(button)
         buttons.addWidget(QLabel('Rows per batch:'))
         buttons.addWidget(self.batch_size)
@@ -123,6 +126,7 @@ class SqlEditorTab(QWidget):
         idle = not self.controller.busy and not self.controller._closing
         connected = self.controller.active is not None
         self.btn_run.setEnabled(connected and idle and bool(self.editor.toPlainText().strip()))
+        self.btn_explain.setEnabled(self.btn_run.isEnabled())
         self.btn_next.setEnabled(connected and idle and self.result is not None and self.result.has_more)
         loading = self._pending_operation in {'query.execute', 'query.fetch', 'query.count'}
         more = self.result is not None and self.result.has_more
@@ -254,7 +258,7 @@ class SqlEditorTab(QWidget):
         self._update_buttons()
 
     def _operation_failed(self, name, message):
-        if not name.startswith('query.'):
+        if name == 'query.plan' or not name.startswith('query.'):
             return
         self.message_label.setText(message)
         self._pending_count = False

@@ -238,7 +238,7 @@ def test_sql_editor_is_enabled_and_ddl_refreshes_both_schema_sections(qtbot, sql
     window.show()
     qtbot.waitUntil(lambda: not controller.busy, timeout=5000)
     assert window.tab_widget.isTabEnabled(2)
-    assert not window.tab_widget.isTabEnabled(3)
+    assert window.tab_widget.isTabEnabled(3)
     run(qtbot, window.sql_tab, 'CREATE TABLE new_table(x INTEGER)')
     assert 'new_table' in {table.name for table in window.schema_tab.tables_tab.snapshot.tables}
     assert 'new_table' in {table.name for table in window.schema_tab.snapshot.tables}
@@ -342,3 +342,64 @@ def test_schema_edit_closes_result_but_keeps_loaded_grid(qtbot, sql_tab):
     assert sql_tab.model.row_values(0) == (1,)
     assert not sql_tab.btn_next.isEnabled()
     assert 'schema change' in sql_tab.message_label.text()
+
+def test_explain_button_displays_the_plan_from_the_sql_editor(qtbot, sql_controller):
+    controller, _ = sql_controller
+    window = MainWindow(controller)
+    qtbot.addWidget(window)
+    window.show()
+    qtbot.waitUntil(lambda: not controller.busy, timeout=5000)
+    window.tab_widget.setCurrentWidget(window.sql_tab)
+    assert not window.sql_tab.btn_explain.isEnabled()
+    sql = 'SELECT value FROM sample AS "<sample&alias>"'
+    window.sql_tab.editor.setPlainText(sql)
+
+    with qtbot.waitSignal(controller.operation_finished, timeout=5000,
+                          check_params_cb=lambda name, success: name == 'query.plan' and success):
+        qtbot.mouseClick(window.sql_tab.btn_explain, Qt.MouseButton.LeftButton)
+
+    assert window.tab_widget.currentWidget() is window.query_plan_tab
+    assert window.sql_tab.editor.toPlainText() == sql
+    root = window.query_plan_tab.tree.topLevelItem(0)
+    assert root.text(0) == 'QUERY PLAN'
+    assert root.child(0).text(1) == 'SCAN <sample&alias>'
+    assert root.child(0).toolTip(1) == '<p>SCAN &lt;sample&amp;alias&gt;</p>'
+    assert root.child(0).text(2) == 'Review scan'
+    with qtbot.waitSignal(controller.shutdown_complete, timeout=5000):
+        window.close()
+
+
+def test_failed_explain_clears_stale_plan_and_keeps_editor_and_sql_state(
+        qtbot, sql_controller, monkeypatch):
+    controller, _ = sql_controller
+    messages = []
+    monkeypatch.setattr(NotificationManager, 'show_error', lambda parent, message: messages.append(message))
+    window = MainWindow(controller)
+    qtbot.addWidget(window)
+    window.show()
+    qtbot.waitUntil(lambda: not controller.busy, timeout=5000)
+    window.tab_widget.setCurrentWidget(window.sql_tab)
+    run(qtbot, window.sql_tab, 'SELECT value FROM sample')
+    previous_result = window.sql_tab.result
+    previous_message = window.sql_tab.message_label.text()
+    with qtbot.waitSignal(controller.operation_finished, timeout=5000,
+                          check_params_cb=lambda name, success: name == 'query.plan' and success):
+        qtbot.mouseClick(window.sql_tab.btn_explain, Qt.MouseButton.LeftButton)
+    assert window.query_plan_tab.tree.topLevelItemCount() == 1
+
+    window.tab_widget.setCurrentWidget(window.sql_tab)
+    sql = 'SELECT * FROM missing_table'
+    window.sql_tab.editor.setPlainText(sql)
+    with qtbot.waitSignal(controller.operation_finished, timeout=5000,
+                          check_params_cb=lambda name, success: name == 'query.plan' and not success):
+        qtbot.mouseClick(window.sql_tab.btn_explain, Qt.MouseButton.LeftButton)
+
+    assert window.tab_widget.currentWidget() is window.query_plan_tab
+    assert window.query_plan_tab.tree.topLevelItemCount() == 0
+    assert window.sql_tab.editor.toPlainText() == sql
+    assert window.sql_tab.result is previous_result
+    assert window.sql_tab.message_label.text() == previous_message
+    assert not window.sql_tab.btn_commit.isEnabled()
+    assert len(messages) == 1 and 'missing_table' in messages[0]
+    with qtbot.waitSignal(controller.shutdown_complete, timeout=5000):
+        window.close()
