@@ -5,7 +5,8 @@ from PyQt6.QtWidgets import (
     QAbstractItemView, QCheckBox, QComboBox, QDialog, QDialogButtonBox,
     QFormLayout, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QListWidget,
     QListWidgetItem, QMessageBox, QPlainTextEdit, QPushButton, QSplitter, QTabWidget,
-    QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
+    QStackedWidget, QTableWidget, QTableWidgetItem, QTreeWidget, QTreeWidgetItem,
+    QVBoxLayout, QWidget,
 )
 
 from ..controller import ConnectionController
@@ -15,8 +16,10 @@ from .models import Index, IndexColumn, SchemaSnapshot, TableInfo
 from .repositories import SQLiteIndexRepository
 from .services import SchemaManager
 from .sql import create_index_sql
-from .table_ui import TablesTab
-from .view_ui import ViewsTab
+from .table_models import ColumnDef, TableDefinition, TableSnapshot
+from .table_ui import TablesTab, describe_table
+from .view_models import ViewDefinition, ViewSnapshot
+from .view_ui import ViewsTab, describe_view
 
 
 class IndexDialog(QDialog):
@@ -205,7 +208,7 @@ class IndexDialog(QDialog):
 
 
 class SchemaTab(QWidget):
-    """Show index metadata and submit changes to the connection's worker."""
+    """Browse all schema objects and submit changes to the connection's worker."""
 
     def __init__(self, controller: ConnectionController, parent=None):
         super().__init__(parent)
@@ -215,6 +218,7 @@ class SchemaTab(QWidget):
         self._connection_key = None
         self._needs_refresh = False
         self._refresh_error: str | None = None
+        self._schema_errors: dict[str, str] = {}
 
         self.active_label = QLabel("Connect a database to view its indexes.")
         self.active_label.setWordWrap(True)
@@ -260,9 +264,83 @@ class SchemaTab(QWidget):
         self.sections.addTab(self.indexes_page, "Indexes")
         self.export_tab = ExportTab(controller)
         self.sections.addTab(self.export_tab, "Export")
+        self.sections.tabBar().hide()
+
+        self.schema_tree = QTreeWidget()
+        self.schema_tree.setObjectName("schema_tree")
+        self.schema_tree.setHeaderHidden(True)
+        self.schema_tree.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        self.schema_tree.currentItemChanged.connect(self._schema_selection_changed)
+
+        self.schema_create = QPushButton("Create object…")
+        self.schema_create.setObjectName("schema_create")
+        self.schema_edit = QPushButton("Edit object…")
+        self.schema_edit.setObjectName("schema_edit")
+        self.schema_delete = QPushButton("Delete object…")
+        self.schema_delete.setObjectName("schema_delete")
+        self.schema_refresh = QPushButton("Refresh")
+        self.schema_refresh.setObjectName("schema_refresh")
+        self.schema_export = QPushButton("Export…")
+        self.schema_export.setObjectName("schema_export")
+        self.schema_create.clicked.connect(self._create_schema_object)
+        self.schema_edit.clicked.connect(self._edit_schema_object)
+        self.schema_delete.clicked.connect(self._delete_schema_object)
+        self.schema_refresh.clicked.connect(self._refresh_schema_browser)
+        self.schema_export.clicked.connect(self._select_export)
+        schema_buttons = QHBoxLayout()
+        for button in (
+            self.schema_create, self.schema_edit, self.schema_delete,
+            self.schema_refresh, self.schema_export,
+        ):
+            schema_buttons.addWidget(button)
+        schema_buttons.addStretch()
+
+        self.schema_title = QLabel("Connect a database to browse its schema.")
+        self.schema_title.setObjectName("schema_title")
+        self.schema_columns = QTableWidget(0, 3)
+        self.schema_columns.setObjectName("schema_columns")
+        self.schema_columns.setHorizontalHeaderLabels(["Column", "Type", "Constraints"])
+        self.schema_columns.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
+        self.schema_columns.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
+        self.schema_columns.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
+        self.schema_columns.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.schema_columns.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.schema_definition = QPlainTextEdit()
+        self.schema_definition.setObjectName("schema_definition")
+        self.schema_definition.setReadOnly(True)
+        self.schema_message = QLabel()
+        self.schema_message.setObjectName("schema_message")
+        self.schema_message.setWordWrap(True)
+        self.schema_error_banner = QLabel()
+        self.schema_error_banner.setObjectName("schema_error_banner")
+        self.schema_error_banner.setWordWrap(True)
+        self.schema_error_banner.setStyleSheet("color: #b00020;")
+        self.schema_error_banner.hide()
+        self.schema_detail_page = QWidget()
+        detail_layout = QVBoxLayout(self.schema_detail_page)
+        detail_layout.addWidget(self.schema_title)
+        detail_layout.addWidget(self.schema_columns)
+        detail_layout.addWidget(QLabel("Definition"))
+        detail_layout.addWidget(self.schema_definition, 1)
+        detail_layout.addWidget(self.schema_message)
+
+        self.schema_details = QStackedWidget()
+        self.schema_details.setObjectName("schema_details")
+        self.schema_details.addWidget(self.schema_detail_page)
+        self.schema_details.addWidget(self.sections)
+        browser_split = QSplitter()
+        browser_split.addWidget(self.schema_tree)
+        browser_split.addWidget(self.schema_details)
+        browser_split.setStretchFactor(1, 1)
+        browser_split.setSizes([250, 600])
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
-        outer.addWidget(self.sections)
+        outer.addLayout(schema_buttons)
+        outer.addWidget(self.schema_error_banner)
+        outer.addWidget(browser_split)
+
+        self.tables_tab.snapshot_changed.connect(self._schema_snapshot_changed)
+        self.views_tab.snapshot_changed.connect(self._schema_snapshot_changed)
 
         controller.connection_changed.connect(self._connection_changed)
         controller.busy_changed.connect(self._set_busy)
@@ -274,11 +352,274 @@ class SchemaTab(QWidget):
         if self._needs_refresh and not controller.busy:
             self.refresh()
 
+    def _schema_snapshot_changed(self, _snapshot):
+        self._rebuild_schema_tree()
+
+    @staticmethod
+    def _tree_key(item: QTreeWidgetItem | None):
+        return item.data(0, Qt.ItemDataRole.UserRole) if item is not None else None
+
+    def _rebuild_schema_tree(self):
+        selected_key = self._tree_key(self.schema_tree.currentItem())
+        self.schema_tree.blockSignals(True)
+        self.schema_tree.clear()
+        active = self.controller.active
+        if active is None:
+            self.schema_tree.blockSignals(False)
+            self._show_schema_empty("Connect a database to browse its schema.")
+            return
+
+        root = QTreeWidgetItem([active.profile.name])
+        root.setData(0, Qt.ItemDataRole.UserRole, ("database", active.profile.id))
+        self.schema_tree.addTopLevelItem(root)
+        groups = (
+            ("table", "Tables", self.tables_tab.snapshot.tables),
+            ("index", "Indexes", self.snapshot.indexes),
+            ("view", "Views", self.views_tab.snapshot.views),
+        )
+        selected_item = None
+        for kind, label, objects in groups:
+            group = QTreeWidgetItem([f"{label} ({len(objects)})"])
+            group.setData(0, Qt.ItemDataRole.UserRole, ("group", kind))
+            root.addChild(group)
+            for value in objects:
+                item = QTreeWidgetItem([value.name])
+                key = (kind, value.name)
+                item.setData(0, Qt.ItemDataRole.UserRole, key)
+                group.addChild(item)
+                if key == selected_key:
+                    selected_item = item
+        export = QTreeWidgetItem(["Export"])
+        export.setData(0, Qt.ItemDataRole.UserRole, ("export", ""))
+        root.addChild(export)
+        if selected_key == ("export", ""):
+            selected_item = export
+        root.setExpanded(True)
+        for row in range(root.childCount()):
+            root.child(row).setExpanded(True)
+        self.schema_tree.blockSignals(False)
+        self.schema_tree.setCurrentItem(selected_item or root)
+
+    def _schema_selection_changed(self, current, _previous=None):
+        key = self._tree_key(current)
+        if key is not None and key[0] in {"table", "index", "view"}:
+            self._sync_legacy_selection(*key)
+        self._update_schema_actions()
+        if key is None:
+            self._show_schema_empty("Select a schema object.")
+            return
+        kind, name = key
+        if kind == "export":
+            self.sections.setCurrentWidget(self.export_tab)
+            self.schema_details.setCurrentWidget(self.sections)
+            return
+        self.schema_details.setCurrentWidget(self.schema_detail_page)
+        if kind == "table":
+            value = next((item for item in self.tables_tab.snapshot.tables if item.name == name), None)
+            if value is not None:
+                self._show_table_definition(value)
+                return
+        elif kind == "index":
+            value = next((item for item in self.snapshot.indexes if item.name == name), None)
+            if value is not None:
+                self._show_index_definition(value)
+                return
+        elif kind == "view":
+            value = next((item for item in self.views_tab.snapshot.views if item.name == name), None)
+            if value is not None:
+                self._show_view_definition(value)
+                return
+        elif kind == "group":
+            labels = {"table": "Tables", "index": "Indexes", "view": "Views"}
+            counts = {
+                "table": len(self.tables_tab.snapshot.tables),
+                "index": len(self.snapshot.indexes),
+                "view": len(self.views_tab.snapshot.views),
+            }
+            self._show_schema_empty(f"{labels[name]}: {counts[name]}")
+            return
+        self._show_schema_empty("Select a table, index, or view to inspect its definition.")
+
+    @staticmethod
+    def _select_list_value(widget: QListWidget, name: str):
+        for row in range(widget.count()):
+            item = widget.item(row)
+            if item.data(Qt.ItemDataRole.UserRole) == name:
+                widget.setCurrentItem(item)
+                return
+
+    def _sync_legacy_selection(self, kind: str, name: str):
+        if kind == "table":
+            self._select_list_value(self.tables_tab.tables_list, name)
+        elif kind == "index":
+            self._select_list_value(self.indexes_list, name)
+        elif kind == "view":
+            self._select_list_value(self.views_tab.views_list, name)
+
+    def _update_schema_actions(self):
+        active = self.controller.active
+        available = active is not None and not self.controller.busy and not self.controller._closing
+        writable = available and not active.read_only
+        key = self._tree_key(self.schema_tree.currentItem())
+        kind, name = key if key is not None else (None, None)
+        object_kind = name if kind == "group" else kind
+        can_create = object_kind in {"table", "view"} or (
+            object_kind == "index" and bool(self.snapshot.tables)
+        )
+        can_edit = False
+        can_delete = False
+        if kind == "table":
+            table = next((item for item in self.tables_tab.snapshot.tables if item.name == name), None)
+            can_edit = table is not None and table.editable
+            can_delete = table is not None
+        elif kind == "index":
+            index = next((item for item in self.snapshot.indexes if item.name == name), None)
+            can_edit = index is not None and index.can_edit
+            can_delete = index is not None and index.is_user_created
+        elif kind == "view":
+            view = next((item for item in self.views_tab.snapshot.views if item.name == name), None)
+            can_edit = view is not None and view.editable
+            can_delete = view is not None
+        self.schema_create.setEnabled(writable and can_create)
+        self.schema_edit.setEnabled(writable and can_edit)
+        self.schema_delete.setEnabled(writable and can_delete)
+        self.schema_refresh.setEnabled(available)
+        self.schema_export.setEnabled(available)
+        self.schema_tree.setEnabled(not self.controller.busy)
+
+    def _selected_object_kind(self):
+        key = self._tree_key(self.schema_tree.currentItem())
+        if key is None:
+            return None
+        return key[1] if key[0] == "group" else key[0]
+
+    def _create_schema_object(self):
+        if not self.schema_create.isEnabled():
+            return
+        kind = self._selected_object_kind()
+        if kind == "table":
+            self.tables_tab._new_table()
+        elif kind == "index":
+            self._new_index()
+        elif kind == "view":
+            self.views_tab._new_view()
+
+    def _edit_schema_object(self):
+        if not self.schema_edit.isEnabled():
+            return
+        kind = self._selected_object_kind()
+        if kind == "table":
+            self.tables_tab._edit_table()
+        elif kind == "index":
+            self._edit_index()
+        elif kind == "view":
+            self.views_tab._edit_view()
+
+    def _delete_schema_object(self):
+        if not self.schema_delete.isEnabled():
+            return
+        kind = self._selected_object_kind()
+        if kind == "table":
+            self.tables_tab._drop_table()
+        elif kind == "index":
+            self._delete_index()
+        elif kind == "view":
+            self.views_tab._drop_view()
+
+    def _refresh_schema_browser(self):
+        if not self.schema_refresh.isEnabled():
+            return
+        self.tables_tab._needs_refresh = True
+        self._needs_refresh = True
+        self.views_tab._needs_refresh = True
+        self.tables_tab.refresh()
+
+    def _select_export(self):
+        if not self.schema_export.isEnabled():
+            return
+        root = self.schema_tree.topLevelItem(0)
+        if root is not None:
+            for row in range(root.childCount()):
+                item = root.child(row)
+                if self._tree_key(item) == ("export", ""):
+                    self.schema_tree.setCurrentItem(item)
+                    return
+
+    def _show_schema_empty(self, title: str):
+        self.schema_details.setCurrentWidget(self.schema_detail_page)
+        self.schema_title.setText(title)
+        self.schema_columns.clearContents()
+        self.schema_columns.setRowCount(0)
+        self.schema_definition.clear()
+        self._set_schema_message()
+
+    def _set_schema_message(self, object_message: str = ""):
+        errors = [message for message in self._schema_errors.values() if message]
+        self.schema_error_banner.setText("\n".join(errors))
+        self.schema_error_banner.setVisible(bool(errors))
+        self.schema_message.setText(object_message)
+
+    @staticmethod
+    def _column_constraints(column: ColumnDef) -> str:
+        parts = []
+        if column.primary_key:
+            parts.append("PRIMARY KEY" + (" AUTOINCREMENT" if column.autoincrement else ""))
+        if column.not_null:
+            parts.append("NOT NULL")
+        if column.unique:
+            parts.append("UNIQUE")
+        if column.default is not None:
+            parts.append(f"DEFAULT {column.default}")
+        return " · ".join(parts)
+
+    def _fill_schema_columns(self, rows: list[tuple[str, str, str]]):
+        self.schema_columns.clearContents()
+        self.schema_columns.setRowCount(len(rows))
+        for row, values in enumerate(rows):
+            for column, value in enumerate(values):
+                self.schema_columns.setItem(row, column, QTableWidgetItem(value))
+
+    def _show_table_definition(self, table: TableDefinition):
+        self.schema_title.setText(f"Table {table.name}")
+        self._fill_schema_columns([
+            (column.name, column.data_type or "(no type)", self._column_constraints(column))
+            for column in table.columns
+        ])
+        self.schema_definition.setPlainText(describe_table(table))
+        self._set_schema_message(table.reason or "")
+
+    def _show_index_definition(self, index: Index):
+        self.schema_title.setText(f"Index {index.name}")
+        self._fill_schema_columns([
+            (column.name, "", "DESC" if column.descending else "ASC")
+            for column in index.columns
+        ])
+        columns = ", ".join(
+            f"{column.name} {'DESC' if column.descending else 'ASC'}" for column in index.columns
+        )
+        lines = [
+            f"Index: {index.name}",
+            f"Table: {index.table_name}",
+            f"Columns: {columns or '(expression or internal key)'}",
+            f"Unique: {'yes' if index.unique else 'no'}",
+        ]
+        if index.sql:
+            lines.extend(["", index.sql])
+        self.schema_definition.setPlainText("\n".join(lines))
+        self._set_schema_message()
+
+    def _show_view_definition(self, view: ViewDefinition):
+        self.schema_title.setText(f"View {view.name}")
+        self._fill_schema_columns([(column, "", "") for column in view.columns])
+        self.schema_definition.setPlainText(describe_view(view))
+        self._set_schema_message(view.error or view.reason or "")
+
     def _connection_changed(self, active):
         key = (active.profile.id, active.file_path, active.read_only) if active else None
         if key != self._connection_key:
             self._connection_key = key
             self._needs_refresh = active is not None
+            self._schema_errors.clear()
             self._show_snapshot(SchemaSnapshot((), ()))
             self.message_label.clear()
             self._refresh_error = None
@@ -290,6 +631,7 @@ class SchemaTab(QWidget):
             self.active_label.setText(f"Indexes in {active.file_path} ({mode})")
         else:
             self.active_label.setText("Connect a database to view its indexes.")
+        self._rebuild_schema_tree()
 
     def _set_busy(self, busy: bool):
         active = self.controller.active
@@ -308,6 +650,7 @@ class SchemaTab(QWidget):
         self.indexes_list.setEnabled(not busy)
         if self.index_dialog is not None:
             self.index_dialog.set_busy(busy)
+        self._update_schema_actions()
 
     def refresh(self):
         if self.controller.active is None or self.controller.busy or self.controller._closing:
@@ -331,6 +674,14 @@ class SchemaTab(QWidget):
             self.refresh()
 
     def _operation_result(self, name: str, result):
+        refresh_group = {
+            "schema.table.refresh": "table",
+            "schema.refresh": "index",
+            "schema.view.refresh": "view",
+        }.get(name)
+        if refresh_group is not None:
+            self._schema_errors.pop(refresh_group, None)
+            self._set_schema_message()
         if name not in {"schema.refresh", "schema.create", "schema.delete", "schema.edit"}:
             return
         selected_name = None
@@ -361,6 +712,14 @@ class SchemaTab(QWidget):
         self.views_tab.schema_outdated()
 
     def _operation_failed(self, name: str, message: str):
+        refresh_group = {
+            "schema.table.refresh": "table",
+            "schema.refresh": "index",
+            "schema.view.refresh": "view",
+        }.get(name)
+        if refresh_group is not None:
+            self._schema_errors[refresh_group] = message
+            self._set_schema_message()
         if not name.startswith("schema.") or name.startswith(("schema.table.", "schema.view.")):
             return
         if name == OP_EXPORT:
@@ -391,6 +750,7 @@ class SchemaTab(QWidget):
         if self.indexes_list.currentItem() is None and snapshot.indexes:
             self.indexes_list.setCurrentRow(0)
         self._selection_changed()
+        self._rebuild_schema_tree()
         self._set_busy(self.controller.busy)
 
     def selected_index(self) -> Index | None:
