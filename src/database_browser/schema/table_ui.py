@@ -535,6 +535,7 @@ class TablesTab(QWidget):
     """List tables and submit create, edit, and delete operations to the connection's worker."""
 
     schema_changed = pyqtSignal()
+    snapshot_changed = pyqtSignal(object)
 
     def __init__(self, controller: ConnectionController, parent=None):
         super().__init__(parent)
@@ -699,6 +700,7 @@ class TablesTab(QWidget):
         if self.tables_list.currentItem() is None and snapshot.tables:
             self.tables_list.setCurrentRow(0)
         self._selection_changed()
+        self.snapshot_changed.emit(snapshot)
         self._set_busy(self.controller.busy)
 
     def selected_table(self) -> TableDefinition | None:

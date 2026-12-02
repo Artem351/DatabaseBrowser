@@ -138,6 +138,8 @@ class ViewDialog(QDialog):
 class ViewsTab(QWidget):
     """List views and submit create, edit, and delete operations to the connection's worker."""
 
+    snapshot_changed = pyqtSignal(object)
+
     def __init__(self, controller: ConnectionController, parent=None):
         super().__init__(parent)
         self.controller = controller
@@ -304,6 +306,7 @@ class ViewsTab(QWidget):
         if self.views_list.currentItem() is None and snapshot.views:
             self.views_list.setCurrentRow(0)
         self._selection_changed()
+        self.snapshot_changed.emit(snapshot)
         self._set_busy(self.controller.busy)
 
     def selected_view(self) -> ViewDefinition | None:
