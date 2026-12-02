@@ -1,6 +1,7 @@
 """Open, validate, and close the user database."""
 
 import sqlite3
+from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
 from threading import get_ident
@@ -133,6 +134,21 @@ class QueryExecutor:
         self.close_result()
         self._result_set = ResultSet(connection, sql, chunk_size, cancellation)
         return self._result_set
+
+    def get_explain_plan(self, sql: str) -> list[tuple[int, int, int, str]]:
+        from .queries.errors import QueryError
+        from .queries.sql import first_keyword, statement_body
+
+        statement = statement_body(sql.lstrip('\ufeff'))
+        keyword = first_keyword(statement)
+        #PRAGMA can change connection settings while SQLite prepares the statement
+        if keyword not in {'SELECT', 'WITH', 'VALUES', 'INSERT', 'REPLACE', 'UPDATE', 'DELETE'}:
+            raise QueryError(f'Cannot explain SQL: {keyword} is not supported by Query Plan')
+        try:
+            with closing(self.connection.execute('EXPLAIN QUERY PLAN ' + statement)) as cursor:
+                return cursor.fetchall()
+        except (sqlite3.Error, ValueError) as error:
+            raise QueryError(f'Cannot explain SQL: {error}') from error
 
     def get_result(self, result_id: str):
         """Refuse requests from a replaced result or a previous connection"""
