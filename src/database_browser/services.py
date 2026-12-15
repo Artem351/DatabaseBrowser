@@ -1,8 +1,9 @@
 """Use cases for connecting, editing, and deleting profiles."""
 
+from collections.abc import Mapping
 from dataclasses import replace
-from pathlib import Path
 
+from .backends import DatabaseBackend, PreparedConnection, SQLiteBackend
 from .errors import DatabaseConnectionError, ProfileNotFoundError
 from .models import ActiveConnection, ConnectionProfile
 from .query_executor import QueryExecutor
@@ -12,72 +13,79 @@ from .repositories import IConnectionProfileRepository
 class ConnectionManager:
     """Implement UC-01, UC-16, and UC-17 without depending on Qt."""
 
-    def __init__(self, repository: IConnectionProfileRepository, executor: QueryExecutor | None = None):
+    def __init__(
+        self, repository: IConnectionProfileRepository, executor: QueryExecutor | None = None,
+        *, backends: Mapping[str, DatabaseBackend] | None = None,
+    ):
         """Receive the profile repository and connection handler."""
         self.repository = repository
         self.executor = executor or QueryExecutor()
+        sqlite = SQLiteBackend(self.executor, getattr(repository, "storage_path", None))
+        self._backends: dict[str, DatabaseBackend] = {"sqlite": sqlite, **(backends or {})}
+        self.backend = self._backends["sqlite"]
         self._active_profile: ConnectionProfile | None = None
 
     @property
     def active_connection(self) -> ActiveConnection | None:
         """Return the actual open database state, not the latest saved profile."""
-        if not self.executor.is_connected or self._active_profile is None:
+        file_path = self.backend.file_path
+        if file_path is None or self._active_profile is None:
             return None
-        return ActiveConnection(self._active_profile, self.executor.file_path, self.executor.read_only)
+        return ActiveConnection(self._active_profile, file_path, self.backend.read_only)
 
     def list_connections(self) -> list[ConnectionProfile]:
         """Return the profile list for the Database tab."""
         return self.repository.find_all()
 
-    def _prepare(self, profile: ConnectionProfile):
-        """Check the DB type, reject the settings file, and validate the user file."""
-        if profile.dbms_type != "sqlite":
-            raise DatabaseConnectionError("Only SQLite is supported in this version.")
-        storage_path = getattr(self.repository, "storage_path", None)
-        if storage_path is not None:
-            try:
-                # Compare full paths so settings.sqlite3 cannot be selected through ../.
-                if Path(profile.file_path).expanduser().resolve() == Path(storage_path).resolve():
-                    raise DatabaseConnectionError("The application profile storage cannot be opened as a user database.")
-            except (OSError, ValueError) as error:
-                raise DatabaseConnectionError(f"Invalid database path: {error}") from error
-        return self.executor.prepare_connection(profile.file_path)
+    def _prepare(self, profile: ConnectionProfile) -> tuple[DatabaseBackend, PreparedConnection]:
+        backend = self._backends.get(profile.dbms_type)
+        if backend is None:
+            raise DatabaseConnectionError(f"Unsupported database type: {profile.dbms_type}.")
+        return backend, backend.prepare_connection(profile.file_path)
 
-    def verify_file(self, file_path: str) -> str:
-        """Validate a file without switching the current connection."""
-        prepared = self._prepare(ConnectionProfile(None, "", file_path))
-        prepared.connection.close()
+    def _activate(self, backend: DatabaseBackend, prepared: PreparedConnection) -> None:
+        try:
+            prepared.activate()
+        except Exception:
+            prepared.close()
+            raise
+        if backend is not self.backend:
+            try:
+                self.backend.disconnect()
+            except Exception:
+                backend.disconnect()
+                raise
+            self.backend = backend
+
+    def verify_file(self, file_path: str, dbms_type: str = "sqlite") -> str:
+        """Validate a location without switching the current connection."""
+        _, prepared = self._prepare(ConnectionProfile(None, "", file_path, dbms_type))
+        prepared.close()
         return prepared.file_path
 
     def create_connection(self, profile: ConnectionProfile) -> ConnectionProfile:
         """UC-01: validate the database, save its profile, and open the connection."""
-        prepared = self._prepare(profile)
+        backend, prepared = self._prepare(profile)
         try:
-            # Reuse the existing profile if this file has already been added.
-            saved = next((item for item in self.repository.find_all() if item.file_path == prepared.file_path), None)
+            saved = next((item for item in self.repository.find_all()
+                          if item.file_path == prepared.file_path and item.dbms_type == profile.dbms_type), None)
             if saved is None:
                 saved = self.repository.save(replace(
                     profile, id=None, file_path=prepared.file_path,
-                    name=profile.name.strip() or Path(prepared.file_path).stem,
+                    name=profile.name.strip() or prepared.default_name,
                 ))
-            # Switch after saving so a storage error does not close the previous database.
-            self.executor.activate(prepared)
         except Exception:
-            # The new connection is not owned by the current session yet, so close it.
-            prepared.connection.close()
+            prepared.close()
             raise
+        self._activate(backend, prepared)
         self._active_profile = saved
         return saved
 
     def connect_saved(self, profile_id: int) -> ConnectionProfile:
         """Open a saved profile and validate its file again."""
         profile = self.repository.find_by_id(profile_id)
-        prepared = self._prepare(profile)
-        try:
-            self.executor.activate(prepared)
-        except Exception:
-            prepared.connection.close()
-            raise
+        backend, prepared = self._prepare(profile)
+        self._activate(backend, prepared)
         self._active_profile = profile
         return profile
 
@@ -86,9 +94,9 @@ class ConnectionManager:
         if profile.id is None:
             raise ProfileNotFoundError("Select a saved connection to edit.")
         self.repository.find_by_id(profile.id)
-        prepared = self._prepare(profile)
-        prepared.connection.close()
-        changed = replace(profile, file_path=prepared.file_path, name=profile.name.strip() or Path(prepared.file_path).stem)
+        _, prepared = self._prepare(profile)
+        prepared.close()
+        changed = replace(profile, file_path=prepared.file_path, name=profile.name.strip() or prepared.default_name)
         # Editing the record does not switch the connection that is already open.
         return self.repository.update(changed)
 
@@ -103,7 +111,7 @@ class ConnectionManager:
 
     def disconnect(self) -> None:
         """Close the connection and clear the current session data."""
-        self.executor.disconnect()
+        self.backend.disconnect()
         self._active_profile = None
 
     def close(self) -> None:

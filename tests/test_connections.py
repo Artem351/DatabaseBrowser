@@ -5,7 +5,11 @@ from contextlib import closing
 
 import pytest
 
-from database_browser.errors import DatabaseConnectionError, ProfileNotFoundError, ProfileStorageError
+from database_browser.errors import (
+    DatabaseConnectionError,
+    ProfileNotFoundError,
+    ProfileStorageError,
+)
 from database_browser.models import ConnectionProfile
 
 
@@ -39,6 +43,16 @@ def test_uc01_same_file_does_not_create_duplicate(manager, database_factory):
     second = manager.create_connection(profile(path, "Another name"))
     assert first == second
     assert manager.list_connections() == [first]
+
+
+def test_editing_a_profile_with_a_blank_name_uses_the_new_file_name(manager, database_factory):
+    original = manager.create_connection(profile(database_factory()))
+    replacement = database_factory("replacement.sqlite3")
+
+    changed = manager.edit_connection(profile(replacement, " ", original.id))
+
+    assert changed.name == "replacement"
+    assert manager.active_connection.profile == original
 
 
 # Run the same check for five types of invalid files.

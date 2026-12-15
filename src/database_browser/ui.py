@@ -2,15 +2,33 @@
 
 from dataclasses import replace
 
-from PyQt6.QtCore import Qt
+from PyQt6.QtCore import QSettings, Qt
+from PyQt6.QtGui import QActionGroup, QColor, QPalette
 from PyQt6.QtWidgets import (
-    QAbstractItemView, QDialog, QDialogButtonBox, QFileDialog, QFormLayout,
-    QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMainWindow,
-    QMessageBox, QPushButton, QTabWidget, QVBoxLayout, QWidget,
+    QAbstractItemView,
+    QApplication,
+    QComboBox,
+    QDialog,
+    QDialogButtonBox,
+    QFileDialog,
+    QFormLayout,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QListWidget,
+    QListWidgetItem,
+    QMainWindow,
+    QMessageBox,
+    QPushButton,
+    QTabWidget,
+    QVBoxLayout,
+    QWidget,
 )
 
 from .controller import ConnectionController
 from .models import ConnectionProfile
+from .schema.table_models import TableSnapshot
+from .schema.view_models import ViewSnapshot
 
 
 class NotificationManager:
@@ -25,27 +43,43 @@ class NotificationManager:
 class ConnectionDialog(QDialog):
     """Shared form for creating and editing a profile."""
 
-    def __init__(self, parent=None, profile: ConnectionProfile | None = None):
+    def __init__(
+        self, parent=None, profile: ConnectionProfile | None = None, *, backend_types: tuple[str, ...] = ("sqlite",),
+    ):
         """Fill the fields from the current profile or leave them empty."""
         super().__init__(parent)
         self._profile = profile
-        self.setWindowTitle("Edit saved connection" if profile else "Open SQLite database")
+        self.setWindowTitle("Edit saved connection" if profile else "Open database")
         self.resize(550, 180)
         self.name_edit = QLineEdit(profile.name if profile else "")
         self.name_edit.setObjectName("connection_name")
-        self.name_edit.setPlaceholderText("Optional; defaults to the file name")
         self.path_edit = QLineEdit(profile.file_path if profile else "")
         self.path_edit.setObjectName("connection_path")
-        browse = QPushButton("Browse…")
-        browse.clicked.connect(self._browse)
+        self.backend_type = QComboBox(self)
+        self.backend_type.setObjectName("database_type")
+        for name in backend_types:
+            self.backend_type.addItem("SQLite" if name == "sqlite" else name, name)
+        if profile:
+            index = self.backend_type.findData(profile.dbms_type)
+            if index < 0:
+                self.backend_type.addItem(profile.dbms_type, profile.dbms_type)
+                index = self.backend_type.count() - 1
+            self.backend_type.setCurrentIndex(index)
+            self.backend_type.setEnabled(False)
+        self.browse_button = QPushButton("Browse…")
+        self.browse_button.clicked.connect(self._browse)
+        self.location_label = QLabel()
+        self.location_label.setBuddy(self.path_edit)
         path_row = QHBoxLayout()
         path_row.addWidget(self.path_edit, 1)
-        path_row.addWidget(browse)
+        path_row.addWidget(self.browse_button)
         form = QFormLayout()
+        if self.backend_type.count() > 1:
+            form.addRow("Database type:", self.backend_type)
         form.addRow("Name:", self.name_edit)
-        form.addRow("Database file:", path_row)
+        form.addRow(self.location_label, path_row)
         self.validation_label = QLabel()
-        self.validation_label.setStyleSheet("color: #b42318")
+        self.validation_label.setStyleSheet("color: palette(bright-text)")
         self.buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
         self.buttons.button(QDialogButtonBox.StandardButton.Save).setText("Save" if profile else "Connect")
         self.buttons.accepted.connect(self._accept)
@@ -58,6 +92,15 @@ class ConnectionDialog(QDialog):
             note.setWordWrap(True)
             layout.addWidget(note)
         layout.addWidget(self.buttons)
+        self.backend_type.currentIndexChanged.connect(self._update_location_form)
+        self._update_location_form()
+
+    def _update_location_form(self):
+        sqlite = self.backend_type.currentData() == "sqlite"
+        self.location_label.setText("Database file:" if sqlite else "Connection address:")
+        self.browse_button.setVisible(sqlite)
+        self.name_edit.setPlaceholderText("Optional; defaults to the file name" if sqlite else "Optional")
+        self.validation_label.clear()
 
     def _browse(self):
         """Use the path selected in the standard file dialog."""
@@ -70,9 +113,9 @@ class ConnectionDialog(QDialog):
 
     def _accept(self):
         """Prevent submitting the form with an empty path."""
-        # The service checks file format and integrity without blocking the UI.
         if not self.path_edit.text().strip():
-            self.validation_label.setText("Choose a database file.")
+            sqlite = self.backend_type.currentData() == "sqlite"
+            self.validation_label.setText("Choose a database file." if sqlite else "Enter a connection address.")
             self.path_edit.setFocus()
             return
         self.accept()
@@ -80,7 +123,10 @@ class ConnectionDialog(QDialog):
     def get_profile(self) -> ConnectionProfile:
         """Build a profile from the fields, keeping its ID when editing."""
         base = self._profile or ConnectionProfile(None, "", "")
-        return replace(base, name=self.name_edit.text().strip(), file_path=self.path_edit.text().strip())
+        return replace(
+            base, name=self.name_edit.text().strip(), file_path=self.path_edit.text().strip(),
+            dbms_type=self.backend_type.currentData(),
+        )
 
 
 class DatabaseTab(QWidget):
@@ -212,10 +258,10 @@ class DatabaseTab(QWidget):
 
     def _new_connection(self):
         """Open the new connection form; submit nothing if it is cancelled."""
-        dialog = ConnectionDialog(self)
+        dialog = ConnectionDialog(self, backend_types=self.controller.backend_types)
         if dialog.exec() == QDialog.DialogCode.Accepted:
             profile = dialog.get_profile()
-            self.controller.create(profile.name, profile.file_path)
+            self.controller.create(profile.name, profile.file_path, profile.dbms_type)
 
     def _connect_saved(self):
         """Connect using the selected profile."""
@@ -228,7 +274,7 @@ class DatabaseTab(QWidget):
         selected = self._selected_profile()
         if not selected:
             return
-        dialog = ConnectionDialog(self, selected)
+        dialog = ConnectionDialog(self, selected, backend_types=self.controller.backend_types)
         if dialog.exec() == QDialog.DialogCode.Accepted:
             self.controller.edit(dialog.get_profile())
 
@@ -275,7 +321,55 @@ class MainWindow(QMainWindow):
         self.query_plan_tab = QueryPlanTab(controller)
         self.tab_widget.addTab(self.query_plan_tab, "Query Plan")
         self.setCentralWidget(self.tab_widget)
+        controller.operation_result.connect(self._update_sql_completions)
         controller.shutdown_complete.connect(self._finish_close)
+        self.appearance = QSettings(str(controller.storage_path.with_name("appearance.ini")), QSettings.Format.IniFormat)
+        menu = self.menuBar().addMenu("View")
+        group = QActionGroup(self)
+        self.theme_actions = {}
+        for theme in ("light", "dark"):
+            action = menu.addAction(f"{theme.title()} theme")
+            action.setCheckable(True)
+            group.addAction(action)
+            action.triggered.connect(lambda checked, name=theme: self.apply_theme(name))
+            self.theme_actions[theme] = action
+        theme = self.appearance.value("theme", "light")
+        self.apply_theme(theme if theme in self.theme_actions else "light")
+
+    def apply_theme(self, theme_name: str):
+        app = QApplication.instance()
+        if app.style().objectName() != "fusion":
+            app.setStyle("Fusion")
+        dark = theme_name == "dark"
+        role = QPalette.ColorRole
+        window, base, surface, text, muted, accent, error = (
+            ("#242830", "#171b22", "#303641", "#e8ebf0", "#a4adbd", "#386bc2", "#fda29b")
+            if dark else ("#f0f2f5", "#ffffff", "#e6eaf0", "#20242c", "#656e7d", "#2459aa", "#b42318")
+        )
+        palette = QPalette()
+        for color, roles in (
+            (window, (role.Window, role.AlternateBase)), (base, (role.Base,)),
+            (surface, (role.Button, role.ToolTipBase)),
+            (text, (role.Text, role.WindowText, role.ButtonText, role.ToolTipText)),
+            (muted, (role.PlaceholderText,)), (accent, (role.Highlight,)),
+            ("#ffffff", (role.HighlightedText,)), (error, (role.BrightText,)),
+        ):
+            for entry in roles:
+                palette.setColor(entry, QColor(color))
+        for entry in (role.Text, role.WindowText, role.ButtonText):
+            palette.setColor(QPalette.ColorGroup.Disabled, entry, QColor(muted))
+        app.setPalette(palette)
+        self.theme_actions[theme_name].setChecked(True)
+        self.appearance.setValue("theme", theme_name)
+
+    def _update_sql_completions(self, _operation, result):
+        if not isinstance(result, (TableSnapshot, ViewSnapshot)):
+            return
+        tables = self.schema_tab.tables_tab.snapshot.tables
+        views = self.schema_tab.views_tab.snapshot.views
+        words = {name for table in tables for name in (table.name, *(column.name for column in table.columns))}
+        words.update(name for view in views for name in (view.name, *view.columns))
+        self.sql_tab.editor.set_schema_words(words)
 
     def _show_query_plan(self, sql: str):
         if self.query_plan_tab.analyze(sql):
