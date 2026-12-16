@@ -6,7 +6,7 @@ from contextlib import closing
 import pytest
 from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QPalette, QTextCursor
-from PyQt6.QtWidgets import QApplication
+from PyQt6.QtWidgets import QApplication, QLabel
 
 from database_browser.controller import ConnectionController
 from database_browser.ui import MainWindow
@@ -109,3 +109,14 @@ def test_view_menu_switches_editor_between_dark_and_light(window, qtbot):
     assert actions["Light theme"].isChecked()
     qtbot.waitUntil(lambda: editor.palette().color(QPalette.ColorRole.Base).lightness() > 200)
     assert color_at(editor.document().firstBlock(), 0) != dark_keyword
+
+
+def test_saved_connections_heading_uses_the_active_theme_colors(window, qtbot):
+    tab = window.database_tab
+    window.tab_widget.setCurrentWidget(tab)
+    heading = next(label for label in tab.findChildren(QLabel) if label.text() == "Saved connections")
+
+    for theme in ("dark", "light"):
+        window.theme_actions[theme].trigger()
+        qtbot.waitUntil(lambda: tab.palette().windowText() == QApplication.palette().windowText())
+        assert heading.palette().windowText() == tab.palette().windowText()
