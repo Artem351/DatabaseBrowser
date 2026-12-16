@@ -3,7 +3,7 @@
 from dataclasses import replace
 
 from PyQt6.QtCore import QSettings, Qt
-from PyQt6.QtGui import QActionGroup, QColor, QPalette
+from PyQt6.QtGui import QActionGroup, QColor, QFont, QPalette
 from PyQt6.QtWidgets import (
     QAbstractItemView,
     QApplication,
@@ -76,6 +76,8 @@ class ConnectionDialog(QDialog):
         form = QFormLayout()
         if self.backend_type.count() > 1:
             form.addRow("Database type:", self.backend_type)
+        else:
+            self.backend_type.hide()
         form.addRow("Name:", self.name_edit)
         form.addRow(self.location_label, path_row)
         self.validation_label = QLabel()
@@ -164,7 +166,10 @@ class DatabaseTab(QWidget):
         self.busy_label = QLabel()
         layout = QVBoxLayout(self)
         title = QLabel("Saved connections")
-        title.setStyleSheet("font-size: 18px; font-weight: 600")
+        title_font = title.font()
+        title_font.setPixelSize(18)
+        title_font.setWeight(QFont.Weight.DemiBold)
+        title.setFont(title_font)
         layout.addWidget(title)
         layout.addWidget(self.connections_list, 1)
         layout.addLayout(buttons)
