@@ -6,10 +6,18 @@ from threading import Event
 from PyQt6.QtCore import Qt, pyqtSignal
 from PyQt6.QtGui import QKeySequence, QShortcut
 from PyQt6.QtWidgets import (
-    QAbstractItemView, QHBoxLayout, QLabel, QPlainTextEdit, QPushButton,
-    QSpinBox, QSplitter, QTableView, QVBoxLayout, QWidget,
+    QAbstractItemView,
+    QHBoxLayout,
+    QLabel,
+    QPushButton,
+    QSpinBox,
+    QSplitter,
+    QTableView,
+    QVBoxLayout,
+    QWidget,
 )
 
+from .editor import SqlEditor
 from .grid import QueryTableModel
 from .models import QueryResult, TransactionResult
 from .services import DEFAULT_CHUNK_SIZE
@@ -33,7 +41,7 @@ class SqlEditorTab(QWidget):
 
         self.active_label = QLabel('Connect a database to execute SQL')
         self.active_label.setWordWrap(True)
-        self.editor = QPlainTextEdit()
+        self.editor = SqlEditor()
         self.editor.setObjectName('sql_editor')
         self.editor.setPlaceholderText('Enter one SQL statement, then press Ctrl+Enter')
         self.editor.textChanged.connect(self._update_buttons)
@@ -115,6 +123,7 @@ class SqlEditorTab(QWidget):
         if key != self._connection_key:
             self._connection_key = key
             self._clear_result()
+            self.editor.set_schema_words(())
             self._in_transaction = self._transaction_unknown = False
         self.active_label.setText(
             f'SQL in {active.file_path}' + (' (read-only)' if active.read_only else '')

@@ -71,7 +71,7 @@ class ViewDialog(QDialog):
         self.validation_label = QLabel()
         self.validation_label.setObjectName("view_validation")
         self.validation_label.setWordWrap(True)
-        self.validation_label.setStyleSheet("color: #b42318")
+        self.validation_label.setStyleSheet("color: palette(bright-text)")
         self.buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
         self.buttons.accepted.connect(self._submit)
         self.buttons.rejected.connect(self.reject)

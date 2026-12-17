@@ -89,7 +89,7 @@ class IndexDialog(QDialog):
         self.validation_label = QLabel()
         self.validation_label.setObjectName("index_validation")
         self.validation_label.setWordWrap(True)
-        self.validation_label.setStyleSheet("color: #b42318")
+        self.validation_label.setStyleSheet("color: palette(bright-text)")
         self.buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel,
         )
@@ -331,7 +331,7 @@ class SchemaTab(QWidget):
         self.schema_error_banner = QLabel()
         self.schema_error_banner.setObjectName("schema_error_banner")
         self.schema_error_banner.setWordWrap(True)
-        self.schema_error_banner.setStyleSheet("color: #b00020;")
+        self.schema_error_banner.setStyleSheet("color: palette(bright-text)")
         self.schema_error_banner.hide()
         self.schema_detail_page = QWidget()
         detail_layout = QVBoxLayout(self.schema_detail_page)

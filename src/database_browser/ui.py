@@ -2,9 +2,11 @@
 
 from dataclasses import replace
 
-from PyQt6.QtCore import Qt
+from PyQt6.QtCore import QSettings, Qt
+from PyQt6.QtGui import QActionGroup, QColor, QPalette
 from PyQt6.QtWidgets import (
     QAbstractItemView,
+    QApplication,
     QComboBox,
     QDialog,
     QDialogButtonBox,
@@ -25,6 +27,8 @@ from PyQt6.QtWidgets import (
 
 from .controller import ConnectionController
 from .models import ConnectionProfile
+from .schema.table_models import TableSnapshot
+from .schema.view_models import ViewSnapshot
 
 
 class NotificationManager:
@@ -75,7 +79,7 @@ class ConnectionDialog(QDialog):
         form.addRow("Name:", self.name_edit)
         form.addRow(self.location_label, path_row)
         self.validation_label = QLabel()
-        self.validation_label.setStyleSheet("color: #b42318")
+        self.validation_label.setStyleSheet("color: palette(bright-text)")
         self.buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
         self.buttons.button(QDialogButtonBox.StandardButton.Save).setText("Save" if profile else "Connect")
         self.buttons.accepted.connect(self._accept)
@@ -317,7 +321,55 @@ class MainWindow(QMainWindow):
         self.query_plan_tab = QueryPlanTab(controller)
         self.tab_widget.addTab(self.query_plan_tab, "Query Plan")
         self.setCentralWidget(self.tab_widget)
+        controller.operation_result.connect(self._update_sql_completions)
         controller.shutdown_complete.connect(self._finish_close)
+        self.appearance = QSettings(str(controller.storage_path.with_name("appearance.ini")), QSettings.Format.IniFormat)
+        menu = self.menuBar().addMenu("View")
+        group = QActionGroup(self)
+        self.theme_actions = {}
+        for theme in ("light", "dark"):
+            action = menu.addAction(f"{theme.title()} theme")
+            action.setCheckable(True)
+            group.addAction(action)
+            action.triggered.connect(lambda checked, name=theme: self.apply_theme(name))
+            self.theme_actions[theme] = action
+        theme = self.appearance.value("theme", "light")
+        self.apply_theme(theme if theme in self.theme_actions else "light")
+
+    def apply_theme(self, theme_name: str):
+        app = QApplication.instance()
+        if app.style().objectName() != "fusion":
+            app.setStyle("Fusion")
+        dark = theme_name == "dark"
+        role = QPalette.ColorRole
+        window, base, surface, text, muted, accent, error = (
+            ("#242830", "#171b22", "#303641", "#e8ebf0", "#a4adbd", "#386bc2", "#fda29b")
+            if dark else ("#f0f2f5", "#ffffff", "#e6eaf0", "#20242c", "#656e7d", "#2459aa", "#b42318")
+        )
+        palette = QPalette()
+        for color, roles in (
+            (window, (role.Window, role.AlternateBase)), (base, (role.Base,)),
+            (surface, (role.Button, role.ToolTipBase)),
+            (text, (role.Text, role.WindowText, role.ButtonText, role.ToolTipText)),
+            (muted, (role.PlaceholderText,)), (accent, (role.Highlight,)),
+            ("#ffffff", (role.HighlightedText,)), (error, (role.BrightText,)),
+        ):
+            for entry in roles:
+                palette.setColor(entry, QColor(color))
+        for entry in (role.Text, role.WindowText, role.ButtonText):
+            palette.setColor(QPalette.ColorGroup.Disabled, entry, QColor(muted))
+        app.setPalette(palette)
+        self.theme_actions[theme_name].setChecked(True)
+        self.appearance.setValue("theme", theme_name)
+
+    def _update_sql_completions(self, _operation, result):
+        if not isinstance(result, (TableSnapshot, ViewSnapshot)):
+            return
+        tables = self.schema_tab.tables_tab.snapshot.tables
+        views = self.schema_tab.views_tab.snapshot.views
+        words = {name for table in tables for name in (table.name, *(column.name for column in table.columns))}
+        words.update(name for view in views for name in (view.name, *view.columns))
+        self.sql_tab.editor.set_schema_words(words)
 
     def _show_query_plan(self, sql: str):
         if self.query_plan_tab.analyze(sql):
