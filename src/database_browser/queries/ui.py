@@ -12,7 +12,7 @@ from PyQt6.QtWidgets import (
 
 from .grid import QueryTableModel
 from .models import QueryResult, TransactionResult
-from .services import DEFAULT_CHUNK_SIZE, QueryManager
+from .services import DEFAULT_CHUNK_SIZE
 
 
 class SqlEditorTab(QWidget):
@@ -141,7 +141,7 @@ class SqlEditorTab(QWidget):
         self._pending_operation = name
         self._cancellation = event
         accepted = self.controller.submit_database_operation(
-            name, lambda manager: operation(QueryManager(manager.executor), event)
+            name, lambda manager: operation(manager.backend.queries(), event)
         )
         if not accepted:
             self._pending_operation = None

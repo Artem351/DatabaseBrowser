@@ -2,23 +2,40 @@
 
 from PyQt6.QtCore import Qt, pyqtSignal
 from PyQt6.QtWidgets import (
-    QAbstractItemView, QCheckBox, QComboBox, QDialog, QDialogButtonBox,
-    QFormLayout, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QListWidget,
-    QListWidgetItem, QMessageBox, QPlainTextEdit, QPushButton, QSplitter, QTabWidget,
-    QStackedWidget, QTableWidget, QTableWidgetItem, QTreeWidget, QTreeWidgetItem,
-    QVBoxLayout, QWidget,
+    QAbstractItemView,
+    QCheckBox,
+    QComboBox,
+    QDialog,
+    QDialogButtonBox,
+    QFormLayout,
+    QHBoxLayout,
+    QHeaderView,
+    QLabel,
+    QLineEdit,
+    QListWidget,
+    QListWidgetItem,
+    QMessageBox,
+    QPlainTextEdit,
+    QPushButton,
+    QSplitter,
+    QStackedWidget,
+    QTableWidget,
+    QTableWidgetItem,
+    QTabWidget,
+    QTreeWidget,
+    QTreeWidgetItem,
+    QVBoxLayout,
+    QWidget,
 )
 
 from ..controller import ConnectionController
 from ..errors import DatabaseBrowserError
 from .export_ui import OP_EXPORT, ExportTab
 from .models import Index, IndexColumn, SchemaSnapshot, TableInfo
-from .repositories import SQLiteIndexRepository
-from .services import SchemaManager
 from .sql import create_index_sql
-from .table_models import ColumnDef, TableDefinition, TableSnapshot
+from .table_models import ColumnDef, TableDefinition
 from .table_ui import TablesTab, describe_table
-from .view_models import ViewDefinition, ViewSnapshot
+from .view_models import ViewDefinition
 from .view_ui import ViewsTab, describe_view
 
 
@@ -657,7 +674,7 @@ class SchemaTab(QWidget):
             return False
         accepted = self.controller.submit_database_operation(
             "schema.refresh",
-            lambda manager: SchemaManager(SQLiteIndexRepository(manager.executor.connection)).get_schema(),
+            lambda manager: manager.backend.indexes().get_schema(),
         )
         if accepted:
             self._needs_refresh = False
@@ -812,7 +829,7 @@ class SchemaTab(QWidget):
     def _create_index(self, index: Index):
         accepted = self.controller.submit_database_operation(
             "schema.create",
-            lambda manager: SchemaManager(SQLiteIndexRepository(manager.executor.connection)).create_index(index),
+            lambda manager: manager.backend.indexes().create_index(index),
         )
         if not accepted and self.index_dialog is not None:
             self.index_dialog.show_error("Another database operation is running. Try again when it finishes.")
@@ -820,7 +837,7 @@ class SchemaTab(QWidget):
     def _alter_index(self, index: Index):
         accepted = self.controller.submit_database_operation(
             "schema.edit",
-            lambda manager: SchemaManager(SQLiteIndexRepository(manager.executor.connection)).alter_index(index),
+            lambda manager: manager.backend.indexes().alter_index(index),
         )
         if not accepted and self.index_dialog is not None:
             self.index_dialog.show_error("Another database operation is running. Try again when it finishes.")
@@ -839,5 +856,5 @@ class SchemaTab(QWidget):
         if answer == QMessageBox.StandardButton.Yes:
             self.controller.submit_database_operation(
                 "schema.delete",
-                lambda manager: SchemaManager(SQLiteIndexRepository(manager.executor.connection)).delete_index(index.name),
+                lambda manager: manager.backend.indexes().delete_index(index.name),
             )

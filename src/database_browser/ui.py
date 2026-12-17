@@ -4,9 +4,23 @@ from dataclasses import replace
 
 from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import (
-    QAbstractItemView, QDialog, QDialogButtonBox, QFileDialog, QFormLayout,
-    QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMainWindow,
-    QMessageBox, QPushButton, QTabWidget, QVBoxLayout, QWidget,
+    QAbstractItemView,
+    QComboBox,
+    QDialog,
+    QDialogButtonBox,
+    QFileDialog,
+    QFormLayout,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QListWidget,
+    QListWidgetItem,
+    QMainWindow,
+    QMessageBox,
+    QPushButton,
+    QTabWidget,
+    QVBoxLayout,
+    QWidget,
 )
 
 from .controller import ConnectionController
@@ -25,25 +39,41 @@ class NotificationManager:
 class ConnectionDialog(QDialog):
     """Shared form for creating and editing a profile."""
 
-    def __init__(self, parent=None, profile: ConnectionProfile | None = None):
+    def __init__(
+        self, parent=None, profile: ConnectionProfile | None = None, *, backend_types: tuple[str, ...] = ("sqlite",),
+    ):
         """Fill the fields from the current profile or leave them empty."""
         super().__init__(parent)
         self._profile = profile
-        self.setWindowTitle("Edit saved connection" if profile else "Open SQLite database")
+        self.setWindowTitle("Edit saved connection" if profile else "Open database")
         self.resize(550, 180)
         self.name_edit = QLineEdit(profile.name if profile else "")
         self.name_edit.setObjectName("connection_name")
-        self.name_edit.setPlaceholderText("Optional; defaults to the file name")
         self.path_edit = QLineEdit(profile.file_path if profile else "")
         self.path_edit.setObjectName("connection_path")
-        browse = QPushButton("Browse…")
-        browse.clicked.connect(self._browse)
+        self.backend_type = QComboBox(self)
+        self.backend_type.setObjectName("database_type")
+        for name in backend_types:
+            self.backend_type.addItem("SQLite" if name == "sqlite" else name, name)
+        if profile:
+            index = self.backend_type.findData(profile.dbms_type)
+            if index < 0:
+                self.backend_type.addItem(profile.dbms_type, profile.dbms_type)
+                index = self.backend_type.count() - 1
+            self.backend_type.setCurrentIndex(index)
+            self.backend_type.setEnabled(False)
+        self.browse_button = QPushButton("Browse…")
+        self.browse_button.clicked.connect(self._browse)
+        self.location_label = QLabel()
+        self.location_label.setBuddy(self.path_edit)
         path_row = QHBoxLayout()
         path_row.addWidget(self.path_edit, 1)
-        path_row.addWidget(browse)
+        path_row.addWidget(self.browse_button)
         form = QFormLayout()
+        if self.backend_type.count() > 1:
+            form.addRow("Database type:", self.backend_type)
         form.addRow("Name:", self.name_edit)
-        form.addRow("Database file:", path_row)
+        form.addRow(self.location_label, path_row)
         self.validation_label = QLabel()
         self.validation_label.setStyleSheet("color: #b42318")
         self.buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
@@ -58,6 +88,15 @@ class ConnectionDialog(QDialog):
             note.setWordWrap(True)
             layout.addWidget(note)
         layout.addWidget(self.buttons)
+        self.backend_type.currentIndexChanged.connect(self._update_location_form)
+        self._update_location_form()
+
+    def _update_location_form(self):
+        sqlite = self.backend_type.currentData() == "sqlite"
+        self.location_label.setText("Database file:" if sqlite else "Connection address:")
+        self.browse_button.setVisible(sqlite)
+        self.name_edit.setPlaceholderText("Optional; defaults to the file name" if sqlite else "Optional")
+        self.validation_label.clear()
 
     def _browse(self):
         """Use the path selected in the standard file dialog."""
@@ -70,9 +109,9 @@ class ConnectionDialog(QDialog):
 
     def _accept(self):
         """Prevent submitting the form with an empty path."""
-        # The service checks file format and integrity without blocking the UI.
         if not self.path_edit.text().strip():
-            self.validation_label.setText("Choose a database file.")
+            sqlite = self.backend_type.currentData() == "sqlite"
+            self.validation_label.setText("Choose a database file." if sqlite else "Enter a connection address.")
             self.path_edit.setFocus()
             return
         self.accept()
@@ -80,7 +119,10 @@ class ConnectionDialog(QDialog):
     def get_profile(self) -> ConnectionProfile:
         """Build a profile from the fields, keeping its ID when editing."""
         base = self._profile or ConnectionProfile(None, "", "")
-        return replace(base, name=self.name_edit.text().strip(), file_path=self.path_edit.text().strip())
+        return replace(
+            base, name=self.name_edit.text().strip(), file_path=self.path_edit.text().strip(),
+            dbms_type=self.backend_type.currentData(),
+        )
 
 
 class DatabaseTab(QWidget):
@@ -212,10 +254,10 @@ class DatabaseTab(QWidget):
 
     def _new_connection(self):
         """Open the new connection form; submit nothing if it is cancelled."""
-        dialog = ConnectionDialog(self)
+        dialog = ConnectionDialog(self, backend_types=self.controller.backend_types)
         if dialog.exec() == QDialog.DialogCode.Accepted:
             profile = dialog.get_profile()
-            self.controller.create(profile.name, profile.file_path)
+            self.controller.create(profile.name, profile.file_path, profile.dbms_type)
 
     def _connect_saved(self):
         """Connect using the selected profile."""
@@ -228,7 +270,7 @@ class DatabaseTab(QWidget):
         selected = self._selected_profile()
         if not selected:
             return
-        dialog = ConnectionDialog(self, selected)
+        dialog = ConnectionDialog(self, selected, backend_types=self.controller.backend_types)
         if dialog.exec() == QDialog.DialogCode.Accepted:
             self.controller.edit(dialog.get_profile())
 

@@ -5,7 +5,7 @@ from dataclasses import dataclass
 
 @dataclass(frozen=True)
 class ConnectionProfile:
-    """A saved database entry without the sqlite3.Connection itself."""
+    """A saved connection profile without a live database connection."""
 
     # A new profile gets its ID after insertion into the settings table.
     id: int | None

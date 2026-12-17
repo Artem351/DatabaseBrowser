@@ -1,12 +1,13 @@
 """Connect the Qt interface to the connection logic."""
 
 import logging
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable
 
 from PyQt6.QtCore import QObject, Qt, pyqtSignal, pyqtSlot
 
+from .backends import DatabaseBackend
 from .background import BackgroundTaskManager
 from .errors import DatabaseBrowserError
 from .models import ActiveConnection, ConnectionProfile
@@ -39,10 +40,14 @@ class ConnectionController(QObject):
     # The signal delivers the result to Qt, where widgets can be updated.
     _completed = pyqtSignal(object)
 
-    def __init__(self, storage_path: str | Path, parent=None):
+    def __init__(
+        self, storage_path: str | Path, parent=None, *, backends: Mapping[str, DatabaseBackend] | None = None,
+    ):
         """Set up the task queue and initial UI state."""
         super().__init__(parent)
         self.storage_path = Path(storage_path)
+        self._backends = dict(backends or {})
+        self.backend_types = tuple(dict.fromkeys(("sqlite", *self._backends)))
         self.tasks = BackgroundTaskManager()
         self.profiles: list[ConnectionProfile] = []
         self.active: ActiveConnection | None = None
@@ -57,7 +62,9 @@ class ConnectionController(QObject):
     def _get_manager(self) -> ConnectionManager:
         """Create the manager in the worker when the first task starts."""
         if self._manager is None:
-            self._manager = ConnectionManager(SQLiteConnectionProfileRepository(self.storage_path))
+            self._manager = ConnectionManager(
+                SQLiteConnectionProfileRepository(self.storage_path), backends=self._backends,
+            )
         return self._manager
 
     def submit_database_operation(self, name: str, operation: Callable[[ConnectionManager], object]) -> bool:
@@ -79,7 +86,7 @@ class ConnectionController(QObject):
                 manager = self._manager if name == "shutdown" else self._get_manager()
                 if manager is not None:
                     if name.startswith("schema.") and not name.endswith("refresh"):
-                        manager.executor.close_result()
+                        manager.backend.close_result()
                     result = operation(manager)
             except DatabaseBrowserError as exception:
                 error = str(exception)
@@ -105,9 +112,10 @@ class ConnectionController(QObject):
         """Load the list of saved connections."""
         return self.submit_database_operation("refresh", lambda manager: None)
 
-    def create(self, name: str, file_path: str):
+    def create(self, name: str, file_path: str, dbms_type: str = "sqlite"):
         """Open a new file and save its profile."""
-        return self.submit_database_operation("connect", lambda manager: manager.create_connection(ConnectionProfile(None, name, file_path)))
+        profile = ConnectionProfile(None, name, file_path, dbms_type)
+        return self.submit_database_operation("connect", lambda manager: manager.create_connection(profile))
 
     def connect_saved(self, profile_id: int):
         """Open a database using a saved profile."""
