@@ -10,6 +10,7 @@ from PyQt6.QtWidgets import QApplication
 
 from .backends import DatabaseBackend
 from .controller import ConnectionController
+from .cpu_limit import limit_cpu_usage
 from .ui import MainWindow
 
 
@@ -24,6 +25,10 @@ def main(*, backends: Mapping[str, DatabaseBackend] | None = None) -> int:
     data_dir = args.data_dir or Path(QStandardPaths.writableLocation(QStandardPaths.StandardLocation.AppLocalDataLocation))
     controller = ConnectionController(data_dir / "settings.sqlite3", backends=backends)
     window = MainWindow(controller)
+    try:
+        limit_cpu_usage(30)
+    except OSError as error:
+        window.statusBar().showMessage(f"Windows CPU limit unavailable: {error}")
     window.show()
     controller.refresh()
     return app.exec()
