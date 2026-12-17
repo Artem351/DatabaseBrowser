@@ -1,5 +1,6 @@
 """Run the application with python -m database_browser."""
 
-from .app import main
+from database_browser.app import main
 
-raise SystemExit(main())
+if __name__ == "__main__":
+    raise SystemExit(main())

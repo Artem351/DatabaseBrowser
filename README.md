@@ -25,6 +25,18 @@ py -3.14 -m venv .venv314
 
 После этого в приложении выбрать `demo.sqlite3` через Open database.
 
+## Сборка `.exe` для Windows
+
+Выполните из корня проекта в PowerShell. Если `.venv314` уже создано, начинайте с установки зависимостей сборки
+
+```powershell
+py -3.14 -m venv .venv314
+.\.venv314\Scripts\python.exe -m pip install -r requirements-build.txt
+.\build_windows.ps1
+```
+
+Готовый `dist\DatabaseBrowser.exe` запускается двойным щелчком. Python и Qt уже включены в файл. Для демонстрации положите рядом БД из `examples\create_index_demo.py` и откройте её через **Database → Open database…**
+
 ## Адаптеры СУБД
 
 Приложение использует SQLite по умолчанию. Дополнительный движок регистрируется через `database_browser.app.main(backends={"идентификатор": adapter})`. Контракт `DatabaseBackend` в `backends.py` покрывает подключение, операции со схемой, экспорт, SQL и планы запросов. Зарегистрированный тип появляется в форме подключения. Все операции адаптера идут через существующий фоновый поток
