@@ -3,7 +3,7 @@
 from threading import Event, get_ident
 
 import pytest
-from PyQt6.QtCore import QTimer, Qt
+from PyQt6.QtCore import Qt, QTimer
 from PyQt6.QtWidgets import QDialog, QDialogButtonBox, QMessageBox
 
 from database_browser.controller import ConnectionController
@@ -153,6 +153,18 @@ def test_connection_dialog_does_not_accept_empty_path(qtbot):
     qtbot.mouseClick(dialog.buttons.button(QDialogButtonBox.StandardButton.Save), Qt.MouseButton.LeftButton)
     assert dialog.result() != QDialog.DialogCode.Accepted
     assert dialog.validation_label.text() == "Choose a database file."
+
+
+@pytest.mark.parametrize("backend_types", [("sqlite",), ("sqlite", "other")])
+def test_connection_dialog_displays_backend_picker_only_when_needed(qtbot, backend_types):
+    dialog = ConnectionDialog(backend_types=backend_types)
+    qtbot.addWidget(dialog)
+    dialog.show()
+
+    assert dialog.backend_type.isVisible() == (len(backend_types) > 1)
+    if dialog.backend_type.isVisible():
+        assert not dialog.backend_type.geometry().intersects(dialog.name_edit.geometry())
+    assert dialog.get_profile().dbms_type == "sqlite"
 
 
 def test_database_work_runs_off_ui_thread_and_keeps_ui_responsive(qtbot, tab, controller):

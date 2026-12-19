@@ -4,12 +4,17 @@ from html import escape
 
 from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import (
-    QHeaderView, QLabel, QStyle, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
+    QHeaderView,
+    QLabel,
+    QStyle,
+    QTreeWidget,
+    QTreeWidgetItem,
+    QVBoxLayout,
+    QWidget,
 )
 
 from ..ui import NotificationManager
 from .models import PlanNode
-from .services import QueryManager
 
 _PLAN_HINT = 'Use Explain Plan in SQL Editor'
 
@@ -39,7 +44,7 @@ class QueryPlanTab(QWidget):
 
     def analyze(self, sql: str) -> bool:
         if not self.controller.submit_database_operation(
-                'query.plan', lambda manager: QueryManager(manager.executor).get_explain_plan(sql)):
+                'query.plan', lambda manager: manager.backend.queries().get_explain_plan(sql)):
             return False
         self.tree.clear()
         self.status_label.setText('Analyzing SQL…')

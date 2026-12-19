@@ -2,15 +2,25 @@
 
 from PyQt6.QtCore import Qt, pyqtSignal
 from PyQt6.QtWidgets import (
-    QDialog, QDialogButtonBox, QFormLayout, QHBoxLayout, QLabel, QLineEdit, QListWidget,
-    QListWidgetItem, QMessageBox, QPlainTextEdit, QPushButton, QSplitter, QVBoxLayout, QWidget,
+    QDialog,
+    QDialogButtonBox,
+    QFormLayout,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QListWidget,
+    QListWidgetItem,
+    QMessageBox,
+    QPlainTextEdit,
+    QPushButton,
+    QSplitter,
+    QVBoxLayout,
+    QWidget,
 )
 
 from ..controller import ConnectionController
 from ..errors import DatabaseBrowserError
 from .view_models import ViewDefinition, ViewSnapshot
-from .view_repository import SQLiteViewRepository
-from .view_services import ViewManager
 from .view_sql import create_view_sql
 
 OP_REFRESH = "schema.view.refresh"
@@ -61,7 +71,7 @@ class ViewDialog(QDialog):
         self.validation_label = QLabel()
         self.validation_label.setObjectName("view_validation")
         self.validation_label.setWordWrap(True)
-        self.validation_label.setStyleSheet("color: #b42318")
+        self.validation_label.setStyleSheet("color: palette(bright-text)")
         self.buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
         self.buttons.accepted.connect(self._submit)
         self.buttons.rejected.connect(self.reject)
@@ -234,7 +244,7 @@ class ViewsTab(QWidget):
             return False
         accepted = self.controller.submit_database_operation(
             OP_REFRESH,
-            lambda manager: ViewManager(SQLiteViewRepository(manager.executor.connection)).get_views(),
+            lambda manager: manager.backend.views().get_views(),
         )
         if accepted:
             self._needs_refresh = False
@@ -355,7 +365,7 @@ class ViewsTab(QWidget):
 
     def _submit_form(self, name: str, action):
         accepted = self.controller.submit_database_operation(
-            name, lambda manager: action(ViewManager(SQLiteViewRepository(manager.executor.connection))),
+            name, lambda manager: action(manager.backend.views()),
         )
         if not accepted and self.view_dialog is not None:
             self.view_dialog.show_error("Another database operation is running. Try again when it finishes.")
@@ -383,5 +393,5 @@ class ViewsTab(QWidget):
         if answer == QMessageBox.StandardButton.Yes:
             self.controller.submit_database_operation(
                 OP_DROP,
-                lambda manager: ViewManager(SQLiteViewRepository(manager.executor.connection)).drop_view(view.name),
+                lambda manager: manager.backend.views().drop_view(view.name),
             )

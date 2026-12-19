@@ -4,19 +4,39 @@ from dataclasses import replace
 
 from PyQt6.QtCore import Qt, pyqtSignal
 from PyQt6.QtWidgets import (
-    QAbstractItemView, QComboBox, QDialog, QDialogButtonBox, QFormLayout, QHBoxLayout,
-    QHeaderView, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMessageBox,
-    QPlainTextEdit, QPushButton, QSplitter, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
+    QAbstractItemView,
+    QComboBox,
+    QDialog,
+    QDialogButtonBox,
+    QFormLayout,
+    QHBoxLayout,
+    QHeaderView,
+    QLabel,
+    QLineEdit,
+    QListWidget,
+    QListWidgetItem,
+    QMessageBox,
+    QPlainTextEdit,
+    QPushButton,
+    QSplitter,
+    QTableWidget,
+    QTableWidgetItem,
+    QVBoxLayout,
+    QWidget,
 )
 
 from ..controller import ConnectionController
 from ..errors import DatabaseBrowserError
 from .table_models import (
-    CHECK, CONSTRAINT_KINDS, FOREIGN_KEY, REFERENTIAL_ACTIONS, ColumnDef, TableConstraint,
-    TableDefinition, TableSnapshot,
+    CHECK,
+    CONSTRAINT_KINDS,
+    FOREIGN_KEY,
+    REFERENTIAL_ACTIONS,
+    ColumnDef,
+    TableConstraint,
+    TableDefinition,
+    TableSnapshot,
 )
-from .table_repository import SQLiteTableRepository
-from .table_services import TableManager
 from .table_sql import create_table_sql, fold_name
 
 OP_REFRESH = "schema.table.refresh"
@@ -129,7 +149,7 @@ class ConstraintDialog(QDialog):
         self.validation_label = QLabel()
         self.validation_label.setObjectName("constraint_validation")
         self.validation_label.setWordWrap(True)
-        self.validation_label.setStyleSheet("color: #b42318")
+        self.validation_label.setStyleSheet("color: palette(bright-text)")
         self.buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
         self.buttons.accepted.connect(self._accept)
         self.buttons.rejected.connect(self.reject)
@@ -312,7 +332,7 @@ class TableDialog(QDialog):
         self.validation_label = QLabel()
         self.validation_label.setObjectName("table_validation")
         self.validation_label.setWordWrap(True)
-        self.validation_label.setStyleSheet("color: #b42318")
+        self.validation_label.setStyleSheet("color: palette(bright-text)")
         self.buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
         self.buttons.accepted.connect(self._submit)
         self.buttons.rejected.connect(self.reject)
@@ -627,7 +647,7 @@ class TablesTab(QWidget):
             return False
         accepted = self.controller.submit_database_operation(
             OP_REFRESH,
-            lambda manager: TableManager(SQLiteTableRepository(manager.executor.connection)).get_tables(),
+            lambda manager: manager.backend.tables().get_tables(),
         )
         if accepted:
             self._needs_refresh = False
@@ -751,7 +771,7 @@ class TablesTab(QWidget):
     def _create_table(self, definition: TableDefinition):
         accepted = self.controller.submit_database_operation(
             OP_CREATE,
-            lambda manager: TableManager(SQLiteTableRepository(manager.executor.connection)).create_table(definition),
+            lambda manager: manager.backend.tables().create_table(definition),
         )
         if not accepted and self.table_dialog is not None:
             self.table_dialog.show_error("Another database operation is running. Try again when it finishes.")
@@ -759,7 +779,7 @@ class TablesTab(QWidget):
     def _alter_table(self, definition: TableDefinition):
         accepted = self.controller.submit_database_operation(
             OP_ALTER,
-            lambda manager: TableManager(SQLiteTableRepository(manager.executor.connection)).alter_table(definition),
+            lambda manager: manager.backend.tables().alter_table(definition),
         )
         if not accepted and self.table_dialog is not None:
             self.table_dialog.show_error("Another database operation is running. Try again when it finishes.")
@@ -782,5 +802,5 @@ class TablesTab(QWidget):
         if answer == QMessageBox.StandardButton.Yes:
             self.controller.submit_database_operation(
                 OP_DROP,
-                lambda manager: TableManager(SQLiteTableRepository(manager.executor.connection)).drop_table(table.name),
+                lambda manager: manager.backend.tables().drop_table(table.name),
             )

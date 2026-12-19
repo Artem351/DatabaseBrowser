@@ -4,12 +4,17 @@ from os.path import lexists
 from pathlib import Path
 
 from PyQt6.QtCore import Qt
-from PyQt6.QtWidgets import QFileDialog, QLabel, QMessageBox, QPushButton, QVBoxLayout, QWidget
+from PyQt6.QtWidgets import (
+    QFileDialog,
+    QLabel,
+    QMessageBox,
+    QPushButton,
+    QVBoxLayout,
+    QWidget,
+)
 
 from ..controller import ConnectionController
 from ..models import ActiveConnection
-from .export import export_schema
-
 
 OP_EXPORT = "schema.export.refresh"
 
@@ -92,7 +97,7 @@ class ExportTab(QWidget):
         self.message_label.setText("Exporting schema…")
         accepted = self.controller.submit_database_operation(
             OP_EXPORT,
-            lambda manager: export_schema(manager.executor.connection, destination, overwrite=overwrite),
+            lambda manager: manager.backend.export_schema(destination, overwrite=overwrite),
         )
         if not accepted:
             self.message_label.setText("Another database operation is running. Try again when it finishes")
